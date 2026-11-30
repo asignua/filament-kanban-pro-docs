@@ -2,8 +2,31 @@
 
 All notable changes to `asignua/filament-kanban-pro` are documented here.
 
-## 1.2.0 - Unreleased
-- Requires `asignua/filament-kanban` ^1.2. Real-time: the workflow engine (moves outside a board) and the workflow designer (steps, edges, reasons, automations, step deletion) now update open boards live; the base package covers drags, reorders and edits. Opt-in, off by default.
+## 1.4.0 - 2026-12-01
+
+- Requires `asignua/filament-kanban` ^1.4 (key validation, `Support\Keys`).
+- UUID / ULID keys in the workflow module: the journal's `record_id` is a string column (records with integer, UUID and ULID keys fit) and `user_id` takes its type from the user model in the create migration: an integer key → unsigned big integer, `HasUlids` → char(26), `HasUuids` → uuid, any other string key → string(64) (a native PostgreSQL uuid column could not hold it). Before, a workflow model with a UUID / ULID key could not be journalled on MySQL / PostgreSQL and a UUID user was cast to `0` by the `integer` cast on `StepChange::$user_id`.
+- `StepChange::$record_id` / `$user_id` are `int|string` (the canonical form of an integer reads back as an int, "0" as 0; "000123", 19+ digit numbers beyond PHP_INT_MAX and UUIDs stay strings; the `integer` cast on `user_id` is gone). The actor of a change is looked up with the key fitted to the user model (`Keys::forModel()`), so "42" of a string-keyed user stays "42" (notify, mail, `{user}` placeholder). `HasWorkflow::stepChanges()` binds the record key as a string, lazy and eager, so the index on the string column is used.
+- Notify automation: picked users are matched on the user model's key name (was a hard-coded `id`), and a picked key that cannot belong to the user model is dropped.
+- Existing installs: nothing required; integer keys keep working. To journal UUID / ULID records, publish and run the optional `change_keys_to_strings_on_kanban_workflow_step_changes` migration (a string-keyed user's `user_id` becomes char(26) for ULID, char(36) for UUID, string(64) otherwise) (`--tag=filament-kanban-pro-uuid-migration`). See "UUID / ULID keys" in the README.
+- The test suite also runs with a UUID-keyed user model (`FILAMENT_KANBAN_PRO_TEST_USER_KEY=uuid`, an extra CI job).
+
+## 1.3.1 - 2026-11-17
+
+- Support e-mail is now support@asign.tech (was support@asign.in.ua).
+
+## 1.3.0 - 2026-11-10
+- Requires Filament ^5.11.2; replaced deprecated Filament API calls: `Filter::schema()` -> `Filter::form()` (1, test fixture).
+- Laravel 13 deprecations: the workbench panel uses `PreventRequestForgery` (with a `VerifyCsrfToken` fallback for Laravel 12). Laravel 12 is still supported.
+
+## 1.2.0 - 2026-11-03
+- Requires `asignua/filament-kanban` ^1.2 (real-time updates).
+- Real-time: changes the free board cannot see now reach open boards (nothing to configure, it rides on `filament-kanban.realtime.*`). `Workflow::engine()->move()` / `assign()` outside a board announce `moved` / `created` to the boards of the model; a drag on a workflow board is still announced once, by the board. Every workflow designer write (workflow, step, reasons, automations, edges, step deletion with relocated cards) announces one board-level `updated` signal (record `*`); writes of one transaction collapse into one. `WorkflowRealtime::register()` adds a board that is on no panel page list. Off by default, off means no change.
+- Fix: on a workflow board with swimlanes, a drop that changed both the step and the lane moved the card to the new step but left it in the old lane (the workflow engine replaced the base status write, where the lane is applied).
+
+## 1.1.1 - 2026-11-01
+- Fix: on a board with swimlanes, clicking a card did not open the edit modal (the lane's Alpine state `open` shadowed the board's `open(id)`; renamed to `laneOpen`).
+- Docs: the Pro feature list now leads with the workflow designer, transition rules, WIP limits, totals and several boards.
 
 ## 1.1.0 - 2026-10-25
 - Requires `asignua/filament-kanban` ^1.1 (lazy columns).

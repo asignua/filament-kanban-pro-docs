@@ -421,15 +421,69 @@ error, 5xx, 408 and 429 are retried. Config (`filament-kanban-pro.workflow.webho
 **Other config keys:** `table_prefix` (`kanban_`, set before the first migrate), `colors` (the palette offered for steps),
 `locales` (languages the designer offers for names; empty = the current locale).
 
+### UUID / ULID keys
+
+Workflow models and users with integer, UUID, ULID or any string key all work. The journal (`workflow_step_changes`)
+stores the record key in a string `record_id` (up to 64 characters) and takes the `user_id` column type from the user
+model (`auth.providers.users.model`: bigint for an integer key, char(26) for `HasUlids`, uuid for `HasUuids`,
+string(64) for any other string key), so set the user model before the first migrate.
+`StepChange::$record_id` / `$user_id` are `int|string`: the canonical form of an integer reads back as an int, as before
+(`"000123"`, a UUID or a number beyond PHP_INT_MAX stays a string); to look a record or user up with it, fit it to the
+model with `Asignua\FilamentKanban\Support\Keys::forModel($model, $id)`. The webhook payload
+(`record.id`, `by`) carries the same values.
+
+**Upgrading to 1.4.** Nothing is required: an install made before 1.4 keeps its integer `record_id` / `user_id` and keeps
+working with integer-keyed models and users. To move records with UUID / ULID keys through a workflow (or to switch to a
+user model with a string key), publish and run the optional upgrade migration once:
+
+```bash
+php artisan vendor:publish --tag=filament-kanban-pro-uuid-migration
+php artisan migrate
+```
+
+It turns `record_id` into a string (existing ids stay, `42` → `"42"`) and, only when the user model's key is not an
+integer, `user_id` too (char(26) for ULID, char(36) for UUID, string(64) otherwise). It does nothing on columns that are already strings, and its `down()` leaves them as they are.
+
 ### Limitations
 
-- The journal uses `morphs()`, so the primary keys of workflow models must be integers; ULID / UUID keys are not supported yet.
+- `$record->stepChanges()` binds the record key as a string (it works on both column types). A hand-written join or
+  `whereHas('stepChanges')` compares the record's integer key with the string `record_id`: fine on MySQL and SQLite, but
+  PostgreSQL needs a cast there (or query `StepChange` with `where('record_id', (string) $key)`).
 - `role` recipients for notification and mail are not implemented yet: pick users, the actor, or the record's responsible
   people (`recipients()`).
 - Deleting a step relocates all its records first, including those hidden by global scopes (soft deletes, tenants), and
   journals each as a system change; the target must be a step of the **same kind** (the designer offers only those), and
   the kind of a step that holds records cannot be changed. Hard WIP limits are enforced by the engine for every writer; soft limits are a board
   hint only.
+
+## Real-time
+
+Pro rides on the free package's [real-time updates](https://github.com/asignua/filament-kanban#real-time) (opt-in,
+`FILAMENT_KANBAN_REALTIME`, config `filament-kanban.realtime.*`, a private channel per board). There is nothing to configure
+in Pro itself, and while real-time is off nothing is broadcast and nothing is listened to.
+
+What Pro adds is the changes the free board cannot see, because they are not made on a board:
+
+- **Workflow engine.** `Workflow::engine()->move()` / `assign()` called from a table action, an import, a queue job or an
+  automation announces `moved` / `created` to every board of the model. A move made on a board by dragging is announced once,
+  by the board, with the id of that copy (so the author's copy does not refresh itself).
+- **Workflow designer.** Adding, editing or deleting a step, an edge, reasons or automations announces one board-level signal
+  (`updated`, record key `*`), so the columns, tabs and WIP limits of an open board refresh. Deleting a step that relocates its
+  cards is one signal, not one per card. Several writes of one transaction collapse into one.
+- **Swimlanes.** A lane change is written together with the move or reorder that carries it, so those two events cover it.
+
+The engine and the designer find "the boards of a model" among the pages and resource pages of every panel that use
+`InteractsWithWorkflow` on that model. A board outside any panel's page list is registered once, for example in a service
+provider:
+
+```php
+use Asignua\FilamentKanbanPro\Workflow\WorkflowRealtime;
+
+WorkflowRealtime::register(DealsBoard::class);
+```
+
+A board that defines its own `getListeners()` must merge `$this->kanbanRealtimeListeners()` into it (Pro's own boards define none).
+Requires `asignua/filament-kanban` ^1.2.
 
 ## Configuration
 
@@ -474,6 +528,7 @@ coding agent wires it up correctly.
 ```bash
 composer install
 vendor/bin/phpunit
+FILAMENT_KANBAN_PRO_TEST_USER_KEY=uuid vendor/bin/phpunit   # the same suite with a UUID-keyed user model
 npm test            # the small drag-rule helpers in resources/dist/kanban-pro.js
 vendor/bin/phpstan analyse --memory-limit=1G
 vendor/bin/pint --test
@@ -484,7 +539,7 @@ vendor/bin/pint --test
 
 ## Changelog
 
-See [CHANGELOG.md](CHANGELOG.md).
+See [CHANGELOG.md](https://github.com/asignua/filament-kanban-pro-docs/blob/main/CHANGELOG.md).
 
 ## More plugins by asign
 
